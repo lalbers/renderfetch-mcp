@@ -207,7 +207,11 @@ migrated, and a stored replay is detected. Protect that volume and its backups.
    scheduled `chrome-pin` workflow fails when Chrome stable moves past the
    pin; bump it then. CI fails when the bundled build is at least the
    pinned version. Outside the image, set `CHROMIUM_EXECUTABLE_PATH`
-   yourself or the bundled build runs.
+   yourself or the bundled build runs. The image build also installs the
+   Ubuntu and Node.js updates published since the base image, so its
+   contents depend on the build date. A Chrome or base image bump refreshes
+   them; otherwise run `./build.sh --no-cache`. Nothing reports pending OS
+   updates.
 
 ## Verification
 
