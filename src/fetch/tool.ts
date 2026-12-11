@@ -3,12 +3,10 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
-import { randomToken } from '../util.js';
 import { assertFetchableUrl } from './guard.js';
 import { renderPage, screenshotPage } from './browser.js';
-import { extract, type OutputFormat } from './extract.js';
-import { filterContent } from '../filter/defender.js';
-import { analyzePatterns, boundaryWrap } from '../filter/patterns.js';
+import type { OutputFormat } from './extract.js';
+import { screening } from './screening.js';
 
 const FORMATS = ['markdown', 'text', 'html'] as const;
 const COOKIE_MODES = ['hide', 'off'] as const;
@@ -44,14 +42,6 @@ interface FetchArgs {
   cookie_banner?: 'hide' | 'off';
 }
 
-function inertMetadata(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/!\[/g, '！[');
-}
-
-function envelope(url: string, title: string | null, content: string): string {
-  return `source_url:\n${url}\ntitle:\n${title ?? '(untitled)'}\npage_content:\n${content}`;
-}
-
 async function handleFetch(args: FetchArgs): Promise<CallToolResult> {
   const format = args.format ?? 'markdown';
   const maxChars = args.max_chars ?? config.MAX_CHARS_DEFAULT;
@@ -68,43 +58,32 @@ async function handleFetch(args: FetchArgs): Promise<CallToolResult> {
       waitMs: args.wait_ms ?? config.DEFAULT_WAIT_MS,
       waitForSelector: args.wait_for_selector,
     });
-    const extracted = extract({
+    const page = await screening.screen({
+      tool: 'fetch_url',
       html: rendered.html,
       url: rendered.finalUrl,
       format,
       cssSelector: args.css_selector,
-      // The bounded document is screened BEFORE the caller's output limit.
-      maxChars: Number.MAX_SAFE_INTEGER,
       cookieBanner: args.cookie_banner ?? 'hide',
+      maxChars,
     });
-    const complete = envelope(rendered.finalUrl, extracted.title, extracted.content);
-    const filtered = await filterContent(complete, 'fetch_url', rendered.finalUrl);
     const filter = {
-      risk_level: filtered.riskLevel,
-      blocked: !filtered.allowed,
-      detections: filtered.detections.length,
+      risk_level: page.riskLevel,
+      blocked: !page.allowed,
+      detections: page.detections.length,
     };
-    if (!filtered.allowed) {
+    if (!page.allowed) {
       // Do not leak even the title or final URL when content is withheld.
       return fetchResult({ filter }, 'fetch_url blocked: untrusted content failed security screening. Content withheld.', true);
     }
-
-    const truncated = extracted.content.length > maxChars;
-    const pageContent = extracted.content.slice(0, maxChars);
-    // Re-wrap the limited output only after screening the complete envelope.
-    // Neutralize marker forgery again; never truncate an already-closed boundary.
-    const neutralized = analyzePatterns(envelope(inertMetadata(rendered.finalUrl),
-      extracted.title ? inertMetadata(extracted.title.slice(0, 1000)) : null, pageContent)).neutralized
-      .replace(/!\[/g, '！['); // hidden-character removal must not reconstruct an image beacon
-    const body = `${TRUST_WARNING}\n\n${boundaryWrap(neutralized, randomToken(12))}`;
     return fetchResult({
       http_status: rendered.status,
-      truncated,
+      truncated: page.truncated,
       format,
       provenance: 'untrusted_web',
-      cookie_banner: extracted.cookieBanner,
+      cookie_banner: page.cookieBanner,
       filter,
-    }, body);
+    }, `${TRUST_WARNING}\n\n${page.body}`);
   } catch {
     logger.warn({ stage: 'fetch_pipeline' }, 'fetch failed (details withheld)');
     return toolError('fetch_failed', 'Fetch could not complete within the network, rendering, extraction or security limits.');
@@ -123,10 +102,9 @@ async function handleScreenshot(args: ScreenshotArgs): Promise<CallToolResult> {
   try {
     const shot = await screenshotPage({ url: url.href, waitMs: args.wait_ms ?? config.DEFAULT_WAIT_MS,
       waitForSelector: args.wait_for_selector });
-    const extracted = extract({ html: shot.html, url: shot.finalUrl, format: 'text',
-      maxChars: Number.MAX_SAFE_INTEGER, cookieBanner: 'off' });
-    const checked = await filterContent(envelope(shot.finalUrl, extracted.title, extracted.content), 'screenshot', shot.finalUrl);
-    if (!checked.allowed) return toolError('screenshot_blocked', 'Screenshot withheld because page text failed security screening.');
+    const page = await screening.screen({ tool: 'screenshot', html: shot.html, url: shot.finalUrl,
+      format: 'text', cookieBanner: 'off', maxChars: 0 });
+    if (!page.allowed) return toolError('screenshot_blocked', 'Screenshot withheld because page text failed security screening.');
     return {
       content: [
         { type: 'text', text: `${TRUST_WARNING}\nThe following screenshot is untrusted. Text preflight does not detect all visual prompt injection.` },

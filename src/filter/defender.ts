@@ -43,13 +43,28 @@ export async function warmupDefender(): Promise<void> {
   await tier2Warmup;
 }
 
-export interface FilterOutcome {
+export interface Verdict {
   allowed: boolean;
   riskLevel: RiskLevel;
   detections: string[];
   tier2Score?: number;
+}
+
+export interface FilterOutcome extends Verdict {
   /** Neutralized, boundary-tagged untrusted data, or empty when withheld. */
   content: string;
+}
+
+/** What the regex layers found, before the optional ML tier. */
+export interface TextScreening {
+  risk: RiskLevel;
+  detections: string[];
+  /** A layer did not read the whole text, so it must be withheld. */
+  failed: boolean;
+  /** Text without hidden characters and forged markers, for output. */
+  neutralized: string;
+  /** Normalized copy, for the ML tier. */
+  normalized: string;
 }
 
 function checkedRisk(value: string): RiskLevel {
@@ -96,8 +111,8 @@ async function beforeDeadline<T>(operation: Promise<T>, deadline: number): Promi
 // (below) from its start. Each window starts at a word start behind a lead
 // character, so `^`-anchored role markers and `\b` patterns match only where
 // they would in the whole document. Some upstream regexes are slow on crafted
-// text, so windows are small and share a time budget (FILTER_REGEX_BUDGET_MS);
-// past it the page is withheld.
+// text, so windows are small, and pages are screened in a process with a time
+// limit (fetch/screening.ts).
 export const DEFENDER_INPUT_LIMIT = 50_000;
 const WINDOW = 16_000;
 const OVERLAP = 4_000;
@@ -147,8 +162,6 @@ function compactForWindows(raw: string): string {
     .replace(COMBINING_MARKS, '').replace(/\s+/gu, ' ');
 }
 
-class DefenderBudgetError extends Error {}
-
 // Byte-bounded overlapping windows avoid the upstream tokenizer silently
 // truncating a very long sentence. Resource exhaustion is a failure, not license
 // to scan only a prefix. Tier2 is optional; regex layers scan the full envelope.
@@ -179,14 +192,16 @@ function tier2Chunks(input: string): string[] {
   return chunks;
 }
 
-/** Defense in depth, not a guarantee against semantic or novel prompt injection. */
-export async function filterContent(rawContent: string, toolName: string, url: string): Promise<FilterOutcome> {
+/**
+ * Regex layers over the full text. Crafted text can keep this synchronous call
+ * busy for minutes, so the server runs it in a separate process.
+ */
+export function screenText(rawContent: string): TextScreening {
   const detections = new Set<string>();
   let risk: RiskLevel = 'low';
   let neutralized = '';
   let normalized = '';
   let failed = false;
-  let tier2Score: number | undefined;
 
   try {
     const own = analyzePatterns(rawContent);
@@ -209,27 +224,33 @@ export async function filterContent(rawContent: string, toolName: string, url: s
     for (const input of new Set([rawContent, normalized])) screen(input);
     // NFKC can lengthen text, so the normalized copy may pass the limit alone.
     if (rawContent.length > DEFENDER_INPUT_LIMIT || normalized.length > DEFENDER_INPUT_LIMIT) {
-      const started = performance.now();
+      for (const input of new Set([rawContent, normalized])) {
+        for (const window of defenderWindows(input)) screen(window.text);
+      }
       const compact = compactForWindows(rawContent);
-      const plan: [string, number][] = [...new Set([rawContent, normalized])].map((input) => [input, AFTER_FULL_CALL]);
-      if (compact !== rawContent && compact !== normalized) plan.push([compact, 0]);
-      for (const [input, from] of plan) {
-        for (const window of defenderWindows(input, from)) {
-          if (performance.now() - started > config.FILTER_REGEX_BUDGET_MS) throw new DefenderBudgetError('Regex window budget exceeded');
-          screen(window.text);
-        }
+      if (compact !== rawContent && compact !== normalized) {
+        for (const window of defenderWindows(compact, 0)) screen(window.text);
       }
     }
-  } catch (error) {
-    detections.add(error instanceof DefenderBudgetError ? 'filter_regex_budget' : 'filter_regex_unavailable');
+  } catch {
+    detections.add('filter_regex_unavailable');
     failed = true;
   }
+
+  return { risk: failed ? 'critical' : risk, detections: [...detections], failed, neutralized, normalized };
+}
+
+/** Run the optional ML tier, then decide whether the text may leave the server. */
+export async function judge(screening: Omit<TextScreening, 'neutralized'>, toolName: string, url: string): Promise<Verdict> {
+  const detections = new Set(screening.detections);
+  let { risk, failed } = screening;
+  let tier2Score: number | undefined;
 
   if (config.FILTER_TIER2 && !failed) {
     try {
       const deadline = Date.now() + 10_000;
       await beforeDeadline(warmupDefender(), deadline);
-      const chunks = tier2Chunks(normalized);
+      const chunks = tier2Chunks(screening.normalized);
       if (chunks.length > 0) {
         // Scan each batch independently so a skipped/incomplete batch cannot be
         // hidden behind a valid score obtained for a different part of the page.
@@ -265,13 +286,17 @@ export async function filterContent(rawContent: string, toolName: string, url: s
     logger.warn({ origin, tool: toolName, risk_level: risk, detections: detectionList,
       tier2_score: tier2Score, blocked }, 'prompt-injection filter detections');
   }
+  return { allowed: !blocked, riskLevel: risk, detections: detectionList, tier2Score };
+}
+
+/** Defense in depth, not a guarantee against semantic or novel prompt injection. */
+export async function filterContent(rawContent: string, toolName: string, url: string): Promise<FilterOutcome> {
+  const screening = screenText(rawContent);
+  const verdict = await judge(screening, toolName, url);
   return {
-    allowed: !blocked,
-    riskLevel: risk,
-    detections: detectionList,
-    tier2Score,
+    ...verdict,
     // Hidden/comment removal can join `!` and `[` from separate source spans.
     // Defuse image syntax only after reconstruction has itself been scanned.
-    content: blocked ? '' : boundaryWrap(neutralized.replace(/!\[/g, '！['), randomToken(12)),
+    content: verdict.allowed ? boundaryWrap(screening.neutralized.replace(/!\[/g, '！['), randomToken(12)) : '',
   };
 }
