@@ -58,11 +58,12 @@ a rejected POST can leave a page incomplete.
   escape sequences, and control codes. A match longer than 4,000 characters
   can still be missed, and count-based risk escalation applies per window.
   The windows share `FILTER_REGEX_BUDGET_MS` (default 8,000 ms); past it the
-  page is withheld. A benign 2-million-character page needs about 0.6 to
-  1.5 s of it on a fast CPU, so raise it on slow or busy hosts. The full-input pass has
-  no deadline: crafted text can block the event loop for minutes, as it could
-  before the windows. The windows add at most the budget plus one window, and
-  one crafted window can take about 15 s.
+  page is withheld. A benign 2-million-character page needs about 0.6 to 4 s
+  of it on a fast CPU, so raise it on slow or busy hosts. More long pages are
+  withheld than before, because the defender's false positives now count
+  across the whole text. The budget is checked between windows and cannot
+  interrupt one, and the full-input pass has no deadline: crafted text can
+  block the event loop for minutes in either, as it could before the windows.
 - The title and the source URL appear only inside a random untrusted-content
   envelope. Structured metadata outside it is server-generated and has no
   page strings.

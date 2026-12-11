@@ -139,7 +139,7 @@ describe('prompt-injection filter', () => {
     const lead = (input: string, start: number) => start === 0 ? '' : /\s/u.test(input[start - 1]!) ? input[start - 1]!
       : /[A-Za-z0-9_]/.test(input[start - 1]!) ? 'x' : '\u00b7';
     for (const length of [1, 3_999, 16_000, 16_001, 49_999, 50_000, 50_001, 62_000, 62_001, 100_000, 123_457, 400_001]) {
-      for (const input of [filler.slice(0, length), 'x'.repeat(length), '#'.repeat(length)]) {
+      for (const input of [filler.slice(0, length), 'x'.repeat(length), '#'.repeat(length), '\u00e9'.repeat(length)]) {
         for (const from of [0, AFTER_FULL_CALL]) {
           const windows = defenderWindows(input, from);
           // A full call reads the first 50,000 characters when windows start late.

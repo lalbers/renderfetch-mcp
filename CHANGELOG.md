@@ -15,8 +15,9 @@ All notable changes to this project are listed here. The format follows
   injection that only the defender detects passed when it sat behind a long
   filler. A match spanning more than 4,000 characters, and count-based
   escalation across windows, are still not guaranteed. The windows share a
-  time budget, past which the page is withheld. Found in a code audit on
-  2026-10-31.
+  time budget, past which the page is withheld. More long pages are withheld
+  as a result, because the defender's false positives now count across the
+  whole text. Found in a code audit on 2026-10-31.
 - The container image runs the Chrome for Testing headless shell
   158.0.8127.88 instead of Playwright's bundled Chromium, which trails Chrome
   security releases. Playwright 1.64.1 bundled 156.0.8078.4, without the fixes
