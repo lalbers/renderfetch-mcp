@@ -123,18 +123,6 @@ describe('prompt-injection filter', () => {
     expect(out.allowed).toBe(true);
   });
 
-  it('withholds the page once the window budget is spent', async () => {
-    let clock = 0;
-    const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 10_000));
-    try {
-      const out = await filterContent(filler.slice(0, 120_000), 'fetch_url', 'https://slow.example/');
-      expect(out.allowed).toBe(false);
-      expect(out.detections).toContain('filter_regex_budget');
-    } finally {
-      now.mockRestore();
-    }
-  });
-
   it('covers every input with small overlapping windows', () => {
     const lead = (input: string, start: number) => start === 0 ? '' : /\s/u.test(input[start - 1]!) ? input[start - 1]!
       : /[A-Za-z0-9_]/.test(input[start - 1]!) ? 'x' : '\u00b7';

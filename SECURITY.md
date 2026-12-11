@@ -57,13 +57,18 @@ a rejected POST can leave a page incomplete.
   characters and, from its start, a compact copy without combining marks,
   escape sequences, and control codes. A match longer than 4,000 characters
   can still be missed, and count-based risk escalation applies per window.
-  The windows share `FILTER_REGEX_BUDGET_MS` (default 8,000 ms); past it the
-  page is withheld. A benign 2-million-character page needs about 0.6 to 4 s
-  of it on a fast CPU, so raise it on slow or busy hosts. More long pages are
-  withheld than before, because the defender's false positives now count
-  across the whole text. The budget is checked between windows and cannot
-  interrupt one, and the full-input pass has no deadline: crafted text can
-  block the event loop for minutes in either, as it could before the windows.
+  More long pages are withheld than before the windows, because the
+  defender's false positives now count across the whole text.
+- Extraction and these regex layers run in a separate process per page,
+  because crafted markup or text can keep the HTML parser or a regex busy for
+  minutes, or exhaust the heap. The server kills the process after
+  `SCREENING_TIMEOUT_MS` (default 10,000 ms), and V8 ends it at a 256 MB heap
+  (more if `FETCH_MAX_HTML_BYTES` is raised). Either way, or if it crashes,
+  only its page is withheld; OAuth and sessions continue. At most two run at
+  once, so two such pages hold up other fetches until the time limit. It
+  writes no core dump. The process bounds time and memory but is not a
+  sandbox: its environment has no secrets, but it runs as the server's user,
+  so code running in it could read them from the server process.
 - The title and the source URL appear only inside a random untrusted-content
   envelope. Structured metadata outside it is server-generated and has no
   page strings.
@@ -81,7 +86,7 @@ a rejected POST can leave a page incomplete.
   ML screening caps at 4; a timed-out call keeps its slot until inference
   finishes. Oversized input, a timeout, an incomplete result, a failed
   init, or a further call while 4 are running (rejected, not queued)
-  withholds the text. The full-input regex pass has no deadline.
+  withholds the text.
 - Screenshots are opt-in. Text preflight misses some visual instructions and
   later text.
 
@@ -194,8 +199,8 @@ migrated, and a stored replay is detected. Protect that volume and its backups.
    drop private, link-local, and metadata destinations.
 
 6. Use a read-only root, bounded tmpfs, and CPU, memory, and PID limits.
-   Drop capabilities and set no-new-privileges. Byte and DOM limits do not
-   stop every decompression, script, or synchronous parse bomb.
+   Drop capabilities and set no-new-privileges. Byte, DOM, and screening limits
+   do not stop every decompression or script bomb in the browser.
 
 7. Keep the lockfile and the Chromium image current. `npm audit` does not
    scan browser binaries or OS packages. Bump `playwright` and the
