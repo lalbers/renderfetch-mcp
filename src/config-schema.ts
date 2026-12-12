@@ -70,6 +70,8 @@ export const ConfigSchema = z.object({
   MCP_MAX_SESSIONS_PER_CLIENT: intEnv(10, 1, 1000),
   FILTER_MODE: z.enum(['strict', 'lenient']).default('strict'),
   FILTER_TIER2: boolEnv(false),
+  // Time to extract and screen one page; past it the page is withheld.
+  SCREENING_TIMEOUT_MS: intEnv(10000, 2000, 120000),
   NAV_TIMEOUT_MS: intEnv(30000, 100, 120000),
   DEFAULT_WAIT_MS: intEnv(0, 0, 60000),
   BROWSER_CONCURRENCY: intEnv(4, 1, 16),

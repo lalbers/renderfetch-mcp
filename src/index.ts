@@ -3,6 +3,7 @@ import { logger } from './logger.js';
 import { db, pruneExpired } from './store/db.js';
 import { createApp } from './http.js';
 import { warmupBrowser, closeBrowser } from './fetch/browser.js';
+import { screening } from './fetch/screening.js';
 import { warmupDefender } from './filter/defender.js';
 import { closeAllTransports } from './mcp/transport.js';
 
@@ -30,6 +31,7 @@ async function main(): Promise<void> {
   server.headersTimeout = 15_000;
 
   // Warm heavy subsystems in the background (don't block accepting connections).
+  screening.warmup();
   warmupBrowser().catch((err) => logger.warn({ err }, 'browser warmup error'));
 
   // Periodic cleanup of expired auth codes / refresh tokens.
@@ -50,6 +52,7 @@ async function main(): Promise<void> {
     server.close();
     await closeAllTransports();
     await closeBrowser();
+    screening.close();
     try {
       db.close();
     } catch {

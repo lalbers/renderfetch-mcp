@@ -31,7 +31,7 @@ Claude ──OAuth──▶ renderfetch-mcp ──▶ headless Chromium ──�
        page text ◀── injection filter ◀── readability extraction
 ```
 
-Each render uses its own loopback egress proxy, which checks the DNS answer and connects to a pinned numeric IP. The HTML is then sanitized, extracted, and screened for prompt injection.
+Each render uses its own loopback egress proxy, which checks the DNS answer and connects to a pinned numeric IP. The HTML is then sanitized, extracted, and screened for prompt injection, in a separate process with a time and memory limit so that a crafted page cannot stall the server.
 
 ## Quick start
 
@@ -153,6 +153,7 @@ All settings are environment variables, documented in [`.env.example`](.env.exam
 | `OAUTH_ONLY` | `true` disables the static bearer |
 | `FILTER_MODE` | `strict` blocks high and critical risk. `lenient` returns that text in the same untrusted envelope; risk level is only in `structuredContent.filter.risk_level`. Medium-risk matches return in both modes. A detector failure withholds content in both modes |
 | `FILTER_TIER2` | optional ML classifier, off by default. If initialization fails, the server does not start |
+| `SCREENING_TIMEOUT_MS` | default `10000`. Time to extract and screen one page; past it the page is withheld. Raise it on slow hosts |
 | `FETCH_ALLOWED_PORTS` | destination ports, default `80,443` |
 | `FETCH_ALLOW_PRIVATE` | relaxes the address check only. Schemes, URL credentials, and ports still apply. Leave it off on a public server |
 | `ALLOWED_ORIGINS` | extra exact browser origins (MCP Inspector, for example). This origin is always allowed. A missing `Origin` is allowed for non-browser clients |
@@ -176,7 +177,7 @@ The suite can run in a throwaway container:
 
 ```bash
 tar -cf - src test package.json package-lock.json tsconfig.json vitest.config.ts | \
-  podman run --rm -i --shm-size=1g --init mcr.microsoft.com/playwright:v1.65.0-noble sh -c '
+  podman run --rm -i --shm-size=1g --init mcr.microsoft.com/playwright:v1.65.2-noble sh -c '
     apt-get update -q && apt-get install -yq --no-install-recommends python3 make g++ >/dev/null &&
     mkdir -p /app && cd /app && tar -xf - &&
     npm ci && npm run build && RUN_E2E=1 npm test'

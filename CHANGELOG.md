@@ -8,18 +8,38 @@ All notable changes to this project are listed here. The format follows
 
 ### Security
 
+- A crafted page can no longer stall the server. Some filter regexes, such as
+  one in `@stackone/defender`, take minutes on crafted text: 6,000 characters
+  blocked every session and OAuth for about 10 seconds, and twice as much
+  text takes eight times as long. Each page is now extracted and screened in
+  its own process with a time limit (`SCREENING_TIMEOUT_MS`) and a memory
+  limit. A page that exceeds one, or crashes the process, is withheld. Found
+  while reviewing the window fix below on 2026-12-11.
+- Strict mode now also screens text past the 50,000 characters that the
+  `@stackone/defender` regex tier reads per input, in overlapping windows
+  (16,000 characters, 4,000 overlap) over the raw and normalized text and a
+  compact copy without combining marks and control codes. Before, an injection
+  that only the defender detects passed when it sat behind a long filler. A
+  match spanning more than 4,000 characters, and count-based escalation across
+  windows, are still not guaranteed. More long pages are withheld as a result,
+  because the defender's false positives now count across the whole text.
+  Found in a code audit on 2026-10-31.
 - The container image runs the Chrome for Testing headless shell
-  158.0.8127.88 instead of Playwright's bundled Chromium, which trails Chrome
+  159.0.8154.59 instead of Playwright's bundled Chromium, which trails Chrome
   security releases. Playwright 1.64.1 bundled 156.0.8078.4, without the fixes
   for CVE-2026-118306 (critical, code execution outside the sandbox),
   CVE-2026-118331, CVE-2026-118344, and CVE-2026-118348 from Chrome
-  156.0.8078.73. Chrome 157 and 158 fixed further security bugs (NVD: 213 and
-  203 entries), including critical ones such as CVE-2026-121035, code
-  execution outside the sandbox. Playwright 1.65.0 bundles 158.0.8127.18,
-  while NVD names 158.0.8127.36 as the first fixed version for the Chrome 158
-  fixes; 158.0.8127.88 adds the fix for CVE-2026-134401 (critical). The build
-  is pinned by version and SHA-256, and the bundled Chromium is deleted from
-  the image filesystem. Rebuild the image to pick it up.
+  156.0.8078.73. Chrome 157 to 159 fixed further security bugs, including
+  critical ones such as CVE-2026-121035, code execution outside the sandbox.
+  Playwright 1.65.2 bundles 159.0.8154.6, while NVD names 159.0.8154.58 as
+  the first fixed version for the Chrome 159 fixes. The build is pinned by
+  version and SHA-256, and the bundled Chromium is deleted from the image
+  filesystem. Rebuild the image to pick it up.
+- The image build installs the Ubuntu and Node.js updates published since the
+  base image. On 2026-12-11 the previous image had 65 pending Ubuntu security
+  updates and lacked the Node.js 26.15.0 security release.
+- cross-spawn 7.1.2, pulled in by the MCP SDK, fixes GHSA-ghv9-86vm-4v8m,
+  GHSA-m6qr-m48x-3xhh, and GHSA-w3gc-668g-rf8f, which affect Windows only.
 - CI runs the real-browser tests against the pinned Chrome for Testing build
   and fails once Playwright bundles a Chromium at least as new as the pin. A
   daily `chrome-pin` workflow fails when Chrome stable moves past the pin.
@@ -31,6 +51,8 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- `SCREENING_TIMEOUT_MS` (default 10000) bounds the time to extract and
+  screen one page; past it the page is withheld.
 - `CHROMIUM_EXECUTABLE_PATH` selects the browser binary. Outside the image,
   empty keeps Playwright's bundled Chromium; the image sets it, so leave it
   unset there.
@@ -40,8 +62,9 @@ All notable changes to this project are listed here. The format follows
 
 - `actions/checkout` and `actions/setup-node` are bumped to v7 and pinned to
   commit SHAs.
-- Playwright 1.65.0 and the `playwright:v1.65.0-noble` base image, which
+- Playwright 1.65.2 and the `playwright:v1.65.2-noble` base image, which
   runs Node.js 26 in the container.
+- `build.sh` passes its arguments to `podman build`.
 - Dependencies: @stackone/defender 0.9.6 (renderfetch's strict-mode block
   decisions are unchanged), better-sqlite3 13.2.0, express-rate-limit 8.7.4,
   jose 6.2.18, turndown 7.2.5, jsdom 31 (same extraction and sanitizer output
