@@ -26,8 +26,8 @@ RUN apt-get update \
 # runtime stage, chrome-pin.yml, and in ci.yml the two Chrome for Testing steps
 # and PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD (go back to
 # `npx playwright install --with-deps chromium`).
-ARG CHROME_VERSION=159.0.8154.59
-ARG CHROME_SHA256=175781202ddace36fc99c5f7ea3d610bb43a6e0bebe318ac61fd4480b0d3f693
+ARG CHROME_VERSION=159.0.8154.107
+ARG CHROME_SHA256=1d9dc38e80e56bf5e2924cb884b0a28323657c10def0a600649c95b48a245fad
 RUN curl -fsSL -o /tmp/chrome-headless-shell.zip \
       "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-headless-shell-linux64.zip" \
  && echo "${CHROME_SHA256}  /tmp/chrome-headless-shell.zip" | sha256sum -c - \
